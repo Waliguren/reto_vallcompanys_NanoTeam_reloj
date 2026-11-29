@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Incidencias · NanoTeam</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='incidents.css') }}">
+  <script defer src="{{ url_for('static', filename='incidents.js') }}"></script>
+</head>
+<body data-feed="{{ url_for('incidents.data') }}">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span><strong>NanoTeam</strong><small>Operaciones de granja</small></span></div>
+    <nav aria-label="Panel de operaciones">
+      <a class="nav-active" href="#inicio"><span aria-hidden="true">▦</span> Vista general</a>
+      <a href="#registro"><span aria-hidden="true">≡</span> Registro de partes</a>
+    </nav>
+    <div class="sidebar-foot"><span class="status-light" aria-hidden="true"></span> Panel local</div>
+  </aside>
+  <main id="inicio">
+    <header class="masthead">
+      <div><p class="section-label">CENTRO DE OPERACIONES</p><h1>Incidencias de granja</h1><p>Seguimiento de los partes registrados desde el reloj.</p></div>
+      <div class="mast-actions">
+        <span id="sync" aria-live="polite">Cargando datos…</span>
+        <button class="button" id="refresh" type="button">Actualizar</button>
+      </div>
+    </header>
+    <p role="alert" id="error" class="error" hidden></p>
+    <section class="metrics" aria-label="Resumen general">
+      <article class="card metric metric-total"><span>Total registrado</span><strong id="total">—</strong><small>Histórico de partes</small></article>
+      <article class="card metric metric-open"><span>Pendientes</span><strong id="pending">—</strong><small>Por atender</small></article>
+      <article class="card metric metric-closed"><span>Resueltas</span><strong id="resolved">—</strong><small>Partes cerrados</small></article>
+      <article class="card metric metric-today"><span>Altas de hoy</span><strong id="today">—</strong><small>Hora de Madrid</small></article>
+    </section>
+    <section class="charts" aria-label="Gráficos de incidencias">
+      <article class="card chart-card">
+        <header class="card-heading">
+          <div><h2>Actividad de partes</h2><p>Altas por día · hora de Madrid</p></div>
+          <label><span class="sr-only">Periodo del gráfico</span><select id="period"><option value="7">Últimos 7 días</option><option value="14">Últimos 14 días</option></select></label>
+        </header>
+        <div class="chart-layout">
+          <div class="scale" id="scale" aria-hidden="true"></div>
+          <div id="trend" class="trend" role="list" aria-label="Partes por día"></div>
+        </div>
+      </article>
+      <article class="card chart-card">
+        <header class="card-heading"><div><h2>Estado de los partes</h2><p>Distribución del histórico</p></div></header>
+        <div class="donut" id="donut"><div><strong id="rate">—</strong><small>resueltas</small></div></div>
+        <div class="legend"><span><i class="dot open"></i> Pendientes <b id="legend-pending">—</b></span><span><i class="dot closed"></i> Resueltas <b id="legend-resolved">—</b></span></div>
+      </article>
+    </section>
+    <section class="card registry" id="registro" aria-labelledby="registry-title">
+      <header class="card-heading registry-heading">
+        <div><h2 id="registry-title">Registro de partes</h2><p id="row-count" aria-live="polite">Cargando partes…</p></div>
+        <div class="filters">
+          <label><span class="sr-only">Buscar en el registro</span><input type="search" id="search" placeholder="Buscar un parte"></label>
+          <label><span class="sr-only">Filtrar por estado</span><select id="status"><option value="all">Todos los estados</option><option value="open">Pendientes</option><option value="closed">Resueltas</option></select></label>
+        </div>
+      </header>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla de partes">
+        <table>
+          <thead><tr><th scope="col">Parte</th><th scope="col">Incidencia</th><th scope="col">Ubicación</th><th scope="col">Registrada</th><th scope="col">Estado</th><th scope="col"><span class="sr-only">Acción</span></th></tr></thead>
+          <tbody id="records"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="empty" hidden></p>
+    </section>
+  </main>
+  <dialog id="detail" aria-labelledby="detail-title">
+    <header class="card-heading"><div><p class="section-label" id="detail-id"></p><h2 id="detail-title">Detalle del parte</h2></div><form method="dialog"><button class="button" id="detail-close" autofocus>Cerrar</button></form></header>
+    <p class="description" id="detail-description"></p>
+    <dl><dt>Ubicación</dt><dd id="detail-location"></dd><dt>Registrada</dt><dd id="detail-created"></dd><dt>Estado</dt><dd id="detail-status"></dd></dl>
+    <p id="detail-error" class="error" role="alert" hidden></p>
+    <button class="button primary" type="button" id="resolve">Marcar como resuelta</button>
+  </dialog>
+</body>
+</html>

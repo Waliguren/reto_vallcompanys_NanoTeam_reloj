@@ -1,0 +1,35 @@
+# Python runtime files
+__pycache__/
+*.py[cod]
+
+# Arduino IDE and build artifacts
+.build/
+build/
+*.elf
+*.bin
+compile_log.txt
+compile_stdout_bg.txt
+compile_stderr_bg.txt
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+*.log
+*.old
+Thumbs.db
+.DS_Store
+
+.nanoteam-task.json
+
+tools/monitor/
+Prueba-Codex-NanoTeam.cmd
+.nanoteam/
+.nanoteam-task.json.tmp
+
+.venv/
+
+.pytest_cache/
+
+# Configuración local
+/config.py
+/.env
