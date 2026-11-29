@@ -14,14 +14,6 @@ Activa `.venv` antes de instalar dependencias o ejecutar las pruebas. Las prueba
 
 ## Arrancar con el reloj
 
-Crea la configuración local a partir de la plantilla.
-
-```powershell
-Copy-Item config.example.py config.py
-```
-
-Rellena en `config.py` el token de Brain, el identificador del reloj y la URL del túnel asignado.
-
 Sigue [la guía oficial](GUIA_PARTICIPANTES.md) para configurar localmente el dispositivo y la URL pública terminada en `/agent`. Usa el mismo puerto en Flask y ngrok y registra un solo backend por dispositivo. Arranca con `python app.py` y comprueba `GET /health`. No subas la configuración privada.
 
 La demo física de Windows A verificó la conexión con Brain, el alta de un pedido y una alarma audible. Esta entrega incorpora la compatibilidad observada con las etapas de alimentación devueltas como texto. Las pruebas automáticas verifican la versión de este repositorio.
@@ -89,8 +81,15 @@ desliza a izquierda o derecha para cambiar de registro o de vista de ficha.
 **Atrás** vuelve al menú desde el que entraste. En el chat, toca **Hablar** o
 pulsa BOOT para iniciar y terminar una grabación.
 
-En **Más → Ajustes**, elige **Luz de día**, **Monocromo** o **Sombra**. El tema
+En **Más → Ajustes → Tema**, elige **Luz de día**, **Monocromo** o **Sombra**. El tema
 se aplica a los menús, el chat y los avisos, y queda guardado al reiniciar.
+
+En **Más → Ajustes → Idioma**, elige **Español** o **English**. El reloj aplica
+el idioma al instante a los menús, los detalles del panel y los mensajes del
+sistema. La elección se guarda al reiniciar. Para volver al español, abre
+**More → Settings → Language**. El chat y las descripciones muestran los textos
+en el idioma en que se recibieron o se guardaron. Las consultas del panel al
+Brain se inician con los comandos en español que aparecen en la ayuda del reloj.
 
 1. Arranca el agente con su configuración habitual y el firmware actualizado.
 2. En el reloj, pulsa BOOT y di «Quiero anotar un recordatorio» para entrar en
@@ -119,3 +118,34 @@ genera `.nanoteam/brain-callback.key` y se entrega a Brain la ruta autenticada
 del agente. Los datos del panel solo se añaden a las respuestas de esa ruta
 cuando Brain identifica al dispositivo configurado. El panel web y la ruta de
 diagnóstico `/watch/dashboard` siguen restringidos a la máquina local.
+
+## Simulación SOS por voz
+
+1. Abre **Más → Ajustes → SOS por voz** y toca **Aprender y activar**.
+2. Di «Simular emergencia» tres veces a tu ritmo normal. Deja aproximadamente
+   medio segundo de silencio entre frases. El reloj indicará **Escucha activa**
+   cuando haya guardado el perfil de tu voz.
+3. Con la escucha activa, repite la frase tres veces seguidas en menos de doce
+   segundos. Puedes hacerlo con la pantalla encendida o apagada. El reloj
+   enciende la pantalla y muestra **SOS SIMULADO** y **Llamada de prueba**.
+
+La detección se ejecuta en el reloj y guarda un perfil acústico local. El
+simulacro muestra el aviso en pantalla y usa el tono local del reloj. Pulsa
+**Cerrar simulación** para salir de la pantalla o **Pausar escucha** en Ajustes
+para desactivar el detector.
+
+Con la interfaz en inglés, la frase que se enseña es «Simulate emergency».
+Cambiar el idioma conserva la frase ya aprendida. Para cambiarla después,
+toca **Learn phrase**.
+
+Para compilarlo en la partición original, prepara el identificador del reloj
+según la [guía del firmware](watch_chatbot/GUIA_PERSONALIZACION_RELOJ.md) y usa
+Arduino CLI con el core `esp32:esp32` 3.3.7.
+
+```powershell
+arduino-cli compile --fqbn 'esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=4M,FlashMode=dio,PSRAM=opi,PartitionScheme=default,EraseFlash=none' `
+  --build-property 'compiler.cpp.extra_flags=-flto' `
+  --build-property 'compiler.c.elf.extra_flags=-flto -fuse-linker-plugin' `
+  --build-property 'compiler.ar.cmd=xtensa-esp32s3-elf-gcc-ar' `
+  --output-dir .build/firmware .\watch_chatbot
+```

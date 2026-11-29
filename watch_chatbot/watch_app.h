@@ -342,7 +342,7 @@ String formatReminderScheduleText(const String& rawValue);
 int utf8VisibleLength(const String& value);
 int utf8SafePrefixLength(const String& value, int maxChars);
 void drawBatteryIndicator();
-void loadWatchPalette();
+void loadWatchUiSettings();
 void drawCenteredLine(const String& text, int centerY, uint16_t color, int textSize);
 void useDefaultTextStyle();
 void useUiTextStyle(uint16_t color, int32_t bgColor = -1);

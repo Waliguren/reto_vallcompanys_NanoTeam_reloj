@@ -1,5 +1,6 @@
 #include "watch_app.h"
 #include "watch_dashboard.h"
+#include "watch_sos.h"
 #include <climits>
 #include <esp_heap_caps.h>
 #include <vector>
@@ -10,10 +11,44 @@
 
 namespace {
 enum class WatchPage : uint8_t {
-  Home, Chat, Statistics, Menu, Reminders, IncidentMenu, Settings,
+  Home, Chat, Statistics, Menu, Reminders, IncidentMenu, Settings, Theme, Language, Sos,
   Upcoming, AlertHistory, Incidents, Pending, Resolved, Orders
 };
-enum class Icon : uint8_t { None, Bell, Mic, Chart, Grid, Package, Hourglass, Check, Report, Settings, Clock };
+enum class Icon : uint8_t { None, Bell, Mic, Chart, Grid, Package, Hourglass, Check, Report, Settings, Clock, Globe };
+enum class UiLanguage : uint8_t { Spanish, English };
+
+struct UiLabel {
+  const char *spanish;
+  const char *english;
+};
+
+UiLanguage uiLanguage = UiLanguage::Spanish;
+bool languageSaveError = false;
+
+const char *uiText(UiLabel label) {
+  return uiLanguage == UiLanguage::English ? label.english : label.spanish;
+}
+
+constexpr UiLabel talkText{"Hablar", "Speak"};
+constexpr UiLabel chatText{"Chat de voz", "Voice chat"};
+constexpr UiLabel backText{"< Atrás", "< Back"};
+constexpr UiLabel upcomingText{"Próximos avisos", "Upcoming alerts"};
+constexpr UiLabel statisticsText{"Estadística", "Statistics"};
+constexpr UiLabel moreText{"Más", "More"};
+constexpr UiLabel remindersText{"Recordatorios", "Reminders"};
+constexpr UiLabel incidentsText{"Incidencias", "Incidents"};
+constexpr UiLabel ordersText{"Pedidos enviados", "Sent orders"};
+constexpr UiLabel settingsText{"Ajustes", "Settings"};
+constexpr UiLabel themeText{"Tema", "Theme"};
+constexpr UiLabel languageText{"Idioma", "Language"};
+constexpr UiLabel sosText{"SOS por voz", "Voice SOS"};
+constexpr UiLabel syncText{"Actualizar", "Refresh"};
+constexpr UiLabel notSyncedText{"Sin sincronizar", "Not synced"};
+
+constexpr char uiPreferences[] = "nanoteam-ui";
+constexpr char themePreference[] = "tema";
+constexpr char languagePreference[] = "idioma";
+
 WatchPage watchPage = WatchPage::Home;
 unsigned watchIndex = 0;
 int cardPart = -1;
@@ -43,16 +78,16 @@ constexpr uint16_t color16(uint32_t rgb) {
 }
 
 struct WatchPalette {
-  const char *name;
+  UiLabel name;
   uint16_t paper, surface, inset, ink, muted, outline, action, onAction;
 };
 
 constexpr WatchPalette palettes[] = {
-  {"Luz de día", color16(0xfff4db), color16(0xfffdf5), color16(0xe5ebff), color16(0x111824),
+  {{"Luz de día", "Daylight"}, color16(0xfff4db), color16(0xfffdf5), color16(0xe5ebff), color16(0x111824),
    color16(0x253955), color16(0x22344e), color16(0x102e86), RGB565_WHITE},
-  {"Monocromo", RGB565_WHITE, RGB565_WHITE, color16(0xededed), RGB565_BLACK,
+  {{"Monocromo", "Monochrome"}, RGB565_WHITE, RGB565_WHITE, color16(0xededed), RGB565_BLACK,
    color16(0x262626), color16(0x171717), RGB565_BLACK, RGB565_WHITE},
-  {"Sombra", color16(0x090e17), color16(0x141e2e), color16(0x1b2a40), color16(0xf6f8ff),
+  {{"Sombra", "Shade"}, color16(0x090e17), color16(0x141e2e), color16(0x1b2a40), color16(0xf6f8ff),
    color16(0xc4d2e7), color16(0xa5b6d5), color16(0xffe86d), color16(0x141913)},
 };
 constexpr size_t paletteCount = sizeof(palettes) / sizeof(palettes[0]);
@@ -71,7 +106,7 @@ int chatContentHeight = 0;
 
 struct PageButton {
   int x, y, width, height;
-  const char *label;
+  UiLabel label;
   WatchPage destination;
   Icon icon = Icon::None;
 
@@ -80,39 +115,51 @@ struct PageButton {
   }
 };
 
-constexpr PageButton homeUpcoming{20, 91, 370, 116, "Próximos avisos", WatchPage::Upcoming, Icon::Bell};
-constexpr PageButton homeChat{20, 219, 370, 144, "Hablar", WatchPage::Chat, Icon::Mic};
-constexpr PageButton homeStatistics{20, 375, 179, 108, "Estadística", WatchPage::Statistics, Icon::Chart};
-constexpr PageButton homeMenu{211, 375, 179, 108, "Más", WatchPage::Menu, Icon::Grid};
-constexpr PageButton pageBack{20, 20, 108, 54, "< Atrás", WatchPage::Home};
-constexpr PageButton chatBack{20, 9, 108, 50, "< Atrás", WatchPage::Home};
-constexpr PageButton chatTalk{20, 433, 370, 51, "Hablar", WatchPage::Chat};
+constexpr PageButton homeUpcoming{20, 91, 370, 116, upcomingText, WatchPage::Upcoming, Icon::Bell};
+constexpr PageButton homeChat{20, 219, 370, 144, talkText, WatchPage::Chat, Icon::Mic};
+constexpr PageButton homeStatistics{20, 375, 179, 108, statisticsText, WatchPage::Statistics, Icon::Chart};
+constexpr PageButton homeMenu{211, 375, 179, 108, moreText, WatchPage::Menu, Icon::Grid};
+constexpr PageButton pageBack{20, 20, 108, 54, backText, WatchPage::Home};
+constexpr PageButton chatBack{20, 9, 108, 50, backText, WatchPage::Home};
+constexpr PageButton chatTalk{20, 433, 370, 51, talkText, WatchPage::Chat};
 constexpr PageButton statButtons[] = {
-  {20, 93, 370, 89, "Pedidos enviados", WatchPage::Orders, Icon::Package},
-  {20, 193, 370, 91, "pendientes", WatchPage::Pending, Icon::Hourglass},
-  {20, 295, 370, 91, "resueltas", WatchPage::Resolved, Icon::Check},
+  {20, 93, 370, 89, ordersText, WatchPage::Orders, Icon::Package},
+  {20, 193, 370, 91, {"pendientes", "Pending"}, WatchPage::Pending, Icon::Hourglass},
+  {20, 295, 370, 91, {"resueltas", "Resolved"}, WatchPage::Resolved, Icon::Check},
 };
 constexpr PageButton moreButtons[] = {
-  {20, 93, 370, 110, "Recordatorios", WatchPage::Reminders, Icon::Bell},
-  {20, 214, 370, 129, "Incidencias", WatchPage::IncidentMenu, Icon::Report},
-  {20, 354, 370, 129, "Ajustes", WatchPage::Settings, Icon::Settings},
+  {20, 93, 370, 110, remindersText, WatchPage::Reminders, Icon::Bell},
+  {20, 214, 370, 129, incidentsText, WatchPage::IncidentMenu, Icon::Report},
+  {20, 354, 370, 129, settingsText, WatchPage::Settings, Icon::Settings},
 };
 constexpr PageButton reminderButtons[] = {
-  {20, 93, 370, 145, "Próximos", WatchPage::Upcoming, Icon::Clock},
-  {20, 250, 370, 136, "Historial", WatchPage::AlertHistory, Icon::Bell},
+  {20, 93, 370, 145, {"Próximos", "Upcoming"}, WatchPage::Upcoming, Icon::Clock},
+  {20, 250, 370, 136, {"Historial", "History"}, WatchPage::AlertHistory, Icon::Bell},
 };
 constexpr PageButton incidentButtons[] = {
-  {20, 93, 370, 122, "Todas", WatchPage::Incidents, Icon::Report},
-  {20, 227, 370, 122, "Pendientes", WatchPage::Pending, Icon::Hourglass},
-  {20, 361, 370, 122, "Resueltas", WatchPage::Resolved, Icon::Check},
+  {20, 93, 370, 122, {"Todas", "All"}, WatchPage::Incidents, Icon::Report},
+  {20, 227, 370, 122, {"Pendientes", "Pending"}, WatchPage::Pending, Icon::Hourglass},
+  {20, 361, 370, 122, {"Resueltas", "Resolved"}, WatchPage::Resolved, Icon::Check},
 };
-constexpr PageButton previousItem{20, 368, 147, 55, "< Anterior", WatchPage::Home};
-constexpr PageButton nextItem{243, 368, 147, 55, "Siguiente >", WatchPage::Home};
-constexpr PageButton panelSync{20, 434, 370, 50, "Actualizar", WatchPage::Home};
-constexpr PageButton openCard{20, 434, 179, 50, "Ver ficha", WatchPage::Home};
-constexpr PageButton listSync{211, 434, 179, 50, "Actualizar", WatchPage::Home};
-constexpr PageButton alertSpeech{20, 434, 370, 50, "Escuchar descripción", WatchPage::Home};
-constexpr PageButton closeHelp{20, 428, 370, 56, "Entendido", WatchPage::Home};
+constexpr PageButton settingsButtons[] = {
+  {20, 93, 370, 115, themeText, WatchPage::Theme, Icon::Settings},
+  {20, 226, 370, 115, languageText, WatchPage::Language, Icon::Globe},
+  {20, 359, 370, 124, sosText, WatchPage::Sos, Icon::Bell},
+};
+constexpr PageButton languageButtons[] = {
+  {20, 93, 370, 145, {"Español", "Español"}, WatchPage::Language},
+  {20, 250, 370, 145, {"English", "English"}, WatchPage::Language},
+};
+constexpr PageButton previousItem{20, 368, 147, 55, {"< Anterior", "< Previous"}, WatchPage::Home};
+constexpr PageButton nextItem{243, 368, 147, 55, {"Siguiente >", "Next >"}, WatchPage::Home};
+constexpr PageButton panelSync{20, 434, 370, 50, syncText, WatchPage::Home};
+constexpr PageButton openCard{20, 434, 179, 50, {"Ver ficha", "View details"}, WatchPage::Home};
+constexpr PageButton listSync{211, 434, 179, 50, syncText, WatchPage::Home};
+constexpr PageButton alertSpeech{20, 434, 370, 50, {"Escuchar descripción", "Read aloud"}, WatchPage::Home};
+constexpr PageButton closeHelp{20, 428, 370, 56, {"Entendido", "Got it"}, WatchPage::Home};
+constexpr PageButton sosLearn{20, 350, 370, 63, {"Aprender frase", "Learn phrase"}, WatchPage::Sos};
+constexpr PageButton sosToggle{20, 422, 370, 61, {"Activar escucha", "Enable listening"}, WatchPage::Sos};
+constexpr PageButton sosClose{20, 408, 370, 75, {"Cerrar simulación", "Close simulation"}, WatchPage::Home};
 
 void drawPageText(const String& text, int x, int y, uint16_t color, int size = 2);
 void drawDashboardButton(const PageButton& button, bool accent = false);
@@ -177,7 +224,9 @@ bool isCarousel(WatchPage page) {
 }
 
 void setWatchPage(WatchPage page, unsigned index, int part) {
+  if (watchPage == WatchPage::Sos && page != WatchPage::Sos) cancelWatchSosTraining();
   watchPage = page;
+  languageSaveError = false;
   watchIndex = index;
   cardPart = part;
   detailOffset = 0;
@@ -209,11 +258,13 @@ void returnToParent() {
 }
 }  // namespace
 
-void loadWatchPalette() {
-  if (!preferences.begin("nanoteam-ui", true)) return;
-  const uint8_t saved = preferences.getUChar("tema", 0);
+void loadWatchUiSettings() {
+  if (!preferences.begin(uiPreferences, true)) return;
+  const uint8_t savedTheme = preferences.getUChar(themePreference, 0);
+  const uint8_t savedLanguage = preferences.getUChar(languagePreference, 0);
   preferences.end();
-  if (saved < paletteCount) paletteIndex = saved;
+  if (savedTheme < paletteCount) paletteIndex = savedTheme;
+  if (savedLanguage == static_cast<uint8_t>(UiLanguage::English)) uiLanguage = UiLanguage::English;
 }
 
 uint16_t uiColorBackground() {
@@ -642,7 +693,7 @@ int utf8SafePrefixLength(const String& value, int maxChars) {
 void drawBatteryIndicator() {
   if (!gfx) return;
   if (uiMode == UI_MODE_CHAT) {
-    if (!reminderOverlay.visible) drawDashboardStatus();
+    if (!reminderOverlay.visible && !watchSosDemoVisible()) drawDashboardStatus();
     return;
   }
   const int x = (gfx->width() - BATTERY_WIDGET_WIDTH) / 2;
@@ -779,13 +830,76 @@ int splitTextIntoLines(const String& msg, String lines[], int maxLines, int maxC
   return lineCount;
 }
 
+namespace {
+String localizePrefix(const String& text, UiLabel prefix) {
+  if (uiLanguage == UiLanguage::English && text.startsWith(prefix.spanish))
+    return String(prefix.english) + text.substring(strlen(prefix.spanish));
+  return text;
+}
+
+String localizeSystemMessage(const String& text) {
+  if (uiLanguage != UiLanguage::English) return text;
+
+  // The hardware and network modules deliver their status messages in Spanish.
+  constexpr UiLabel messages[] = {
+    {"Pulsa BOOT para hablar", "Press BOOT to speak"},
+    {"Iniciando", "Starting"},
+    {"Conectando WiFi", "Connecting to Wi-Fi"},
+    {"WiFi OK", "Connected"},
+    {"Error WiFi", "Wi-Fi error"},
+    {"Configura una WiFi", "Set up Wi-Fi"},
+    {"No conecta. Revisa clave", "Check Wi-Fi password"},
+    {"Configuracion WiFi", "Wi-Fi setup"},
+    {"Escaneando WiFi...", "Scanning for networks..."},
+    {"Toca una red", "Tap a network"},
+    {"Sin redes", "No networks found"},
+    {"Selecciona una red", "Choose a network"},
+    {"Conectando...", "Connecting..."},
+    {"Clave o WiFi incorrecta", "Wrong network or password"},
+    {"Introduce la clave", "Enter the password"},
+    {"Usando red guardada", "Using saved network"},
+    {"Grabando...", "Recording..."},
+    {"Grabacion cancelada", "Recording cancelled"},
+    {"Enviando audio...", "Sending audio..."},
+    {"Audio enviado", "Audio sent"},
+    {"Audio detenido", "Audio stopped"},
+    {"Reproduciendo...", "Playing..."},
+    {"Reproduciendo respuesta...", "Playing reply..."},
+    {"WiFi no conectada", "Wi-Fi disconnected"},
+    {"SD no lista", "SD card not ready"},
+    {"Audio vacio", "Empty recording"},
+    {"Error URL", "Invalid URL"},
+    {"Error HTTP", "HTTP error"},
+    {"No abre WAV", "Cannot open WAV"},
+    {"No guarda audio", "Cannot save audio"},
+    {"Audio resp vacio", "Empty audio reply"},
+    {"Sin respuesta", "No response"},
+    {"JSON invalido", "Invalid JSON"},
+    {"Sin reply", "Missing reply"},
+    {"Historial eliminado", "History cleared"},
+    {"Recordatorio cerrado", "Reminder dismissed"},
+    {"PWR cierra recordatorio", "Press PWR to dismiss"},
+  };
+  for (const auto& message : messages)
+    if (text == message.spanish) return message.english;
+
+  if (text.endsWith(" · BOOT reintenta")) {
+    if (text.startsWith("Error SD") || text.startsWith("Sin SD")) return "SD card error. Press BOOT";
+    return "Audio error. Press BOOT";
+  }
+  if (text.startsWith("Error SD ")) return "SD card error";
+  if (text.startsWith("Volumen ")) return localizePrefix(text, {"Volumen ", "Volume "});
+  return localizePrefix(text, {"Audio corto ", "Recording too short "});
+}
+}  // namespace
+
 void showMessage(const String& msg, uint16_t color, int textSize) {
   gfx->fillScreen(RGB565_BLACK);
 
   const int maxLines = 6;
   String lines[maxLines];
   const int maxCharsPerLine = (textSize >= 3) ? 12 : 18;
-  const String safeMessage = sanitizeDisplayText(msg, true);
+  const String safeMessage = sanitizeDisplayText(localizeSystemMessage(msg), true);
   const int lineCount = splitTextIntoLines(safeMessage, lines, maxLines, maxCharsPerLine);
   const int lineHeight = 22 * textSize;
   const int totalHeight = lineCount * lineHeight;
@@ -1014,15 +1128,17 @@ bool moveChatPixels(int delta) {
 
 void scrollChatBy(int delta) {
   // The stock handler still handles touch wake and offers a step if no drag is tracked.
-  if (watchPage == WatchPage::Chat && !navigationGestureTracking) moveChatPixels(delta);
+  if (watchPage == WatchPage::Chat && !navigationGestureTracking && !watchSosDemoVisible()) moveChatPixels(delta);
 }
 
 void drawStatusBar() {
   const bool recording = appState == STATE_RECORDING;
-  const String status = statusText.isEmpty() ? "También puedes usar BOOT" : singleLineStatus(statusText);
+  const String status = statusText.isEmpty() ? uiText({"También puedes usar BOOT", "You can also press BOOT"})
+                                            : singleLineStatus(localizeSystemMessage(statusText));
   drawPageText(fitText(status, 30), 25, 414, palette().ink, 1);
   auto action = chatTalk;
-  action.label = recording ? "Terminar" : appState == STATE_IDLE ? "Hablar" : "En curso";
+  if (recording) action.label = {"Terminar", "Stop recording"};
+  else if (appState != STATE_IDLE) action.label = {"En curso", "Working"};
   drawDashboardButton(action, appState == STATE_IDLE || recording);
 }
 
@@ -1030,15 +1146,15 @@ void drawReminderOverlay() {
   if (!reminderOverlay.visible || !gfx) return;
   gfx->fillScreen(palette().paper);
   gfx->fillRoundRect(20, 20, 370, 70, 22, palette().action);
-  drawPageText("Aviso sonando", 46, 42, palette().onAction, 3);
+  drawPageText(uiText({"Aviso sonando", "Reminder ringing"}), 46, 42, palette().onAction, 3);
   gfx->fillRoundRect(20, 102, 370, 292, 22, palette().surface);
   gfx->drawRoundRect(20, 102, 370, 292, 22, palette().outline);
   drawPageText(fitText(formatReminderScheduleText(reminderOverlay.scheduledAt), 28), 40, 124, palette().ink);
   String lines[9];
   const int count = splitTextIntoLines(reminderOverlay.text, lines, 9, 27);
-  if (count == 0) drawPageText("Alarma", 40, 164, palette().ink, 3);
+  if (count == 0) drawPageText(uiText({"Alarma", "Alarm"}), 40, 164, palette().ink, 3);
   for (int i = 0; i < count; ++i) drawPageText(lines[i], 40, 164 + 24 * i, palette().ink);
-  PageButton dismiss{20, 409, 370, 75, "PWR  Cerrar aviso", WatchPage::Home};
+  PageButton dismiss{20, 409, 370, 75, {"PWR  Cerrar aviso", "PWR  Dismiss"}, WatchPage::Home};
   drawDashboardButton(dismiss, true);
 }
 
@@ -1167,6 +1283,7 @@ void drawIcon(Icon icon, int x, int y, uint16_t color) {
     {0x0f0,0x198,0x3fc,0x204,0x2f4,0x204,0x2f4,0x204,0x2f4,0x204,0x204,0x3fc}, // Report
     {0x000,0x060,0x7fe,0x060,0x000,0x018,0x7fe,0x018,0x000,0x180,0x7fe,0x180}, // Settings
     {0x0f0,0x30c,0x402,0x462,0x462,0x462,0x47a,0x402,0x402,0x30c,0x0f0,0x000}, // Clock
+    {0x0f0,0x36c,0x492,0x492,0x7fe,0x492,0x492,0x7fe,0x492,0x492,0x36c,0x0f0}, // Language
   };
   if (icon == Icon::None) return;
   const auto& rows = glyphs[static_cast<unsigned>(icon) - 1];
@@ -1188,33 +1305,36 @@ void drawButtonBackground(const PageButton& button, bool accent) {
 
 void drawDashboardButton(const PageButton& button, bool accent) {
   drawButtonBackground(button, accent);
-  const int chars = utf8VisibleLength(button.label);
+  const char *label = uiText(button.label);
+  const int chars = utf8VisibleLength(label);
   const int size = chars * 18 <= button.width - 16 && button.width >= 179 ? 3 : 2;
-  drawPageText(button.label, button.x + (button.width - chars * 6 * size) / 2,
+  drawPageText(label, button.x + (button.width - chars * 6 * size) / 2,
                button.y + (button.height - 8 * size) / 2, accent ? palette().onAction : palette().ink, size);
 }
 
 void drawTile(const PageButton& button, bool accent, int value) {
   drawButtonBackground(button, accent);
+  const char *label = uiText(button.label);
+  const int chars = utf8VisibleLength(label);
   const int center = button.y + button.height / 2;
   const uint16_t ink = accent ? palette().onAction : palette().ink;
   if (button.width < 190) {
     drawIcon(button.icon, button.x + (button.width - 24) / 2, center - 29, ink);
-    drawPageText(button.label, button.x + (button.width - 12 * utf8VisibleLength(button.label)) / 2,
+    drawPageText(label, button.x + (button.width - 12 * chars) / 2,
                  center + 9, ink);
     return;
   }
   gfx->fillRoundRect(button.x + 17, center - 25, 50, 50, 14, accent ? palette().onAction : palette().inset);
   drawIcon(button.icon, button.x + 30, center - 12, accent ? palette().action : ink);
   if (accent) {
-    drawPageText(button.label, button.x + 88, center - 31, ink, 5);
-    drawPageText("Chat de voz", button.x + 88, center + 19, ink);
+    drawPageText(label, button.x + 88, center - 31, ink, 5);
+    drawPageText(uiText(chatText), button.x + 88, center + 19, ink);
   } else if (value != -2 && button.destination != WatchPage::Orders) {
-    drawPageText("Incidencias", button.x + 82, center - 22, ink);
-    drawPageText(button.label, button.x + 82, center + 1, ink);
+    drawPageText(uiText(incidentsText), button.x + 82, center - 22, ink);
+    drawPageText(label, button.x + 82, center + 1, ink);
   } else {
-    const int size = utf8VisibleLength(button.label) <= 13 ? 3 : 2;
-    drawPageText(button.label, button.x + 82, center - 4 * size, ink, size);
+    const int size = chars <= 13 ? 3 : 2;
+    drawPageText(label, button.x + 82, center - 4 * size, ink, size);
   }
   if (value == -2) {
     drawPageText(">", button.x + button.width - 31, center - 8, ink);
@@ -1231,47 +1351,84 @@ void drawDashboardStatus() {
   const int y = watchPage == WatchPage::Home ? 62 : 38;
   gfx->fillRect(283, y, 106, 14, palette().paper);
   char label[22];
-  const char *network = WiFi.status() == WL_CONNECTED ? "Wi-Fi" : "Sin red";
+  const char *network = WiFi.status() == WL_CONNECTED ? "Wi-Fi" : uiText({"Sin red", "Offline"});
   if (batteryPercent < 0) snprintf(label, sizeof(label), "%s  --%%", network);
   else snprintf(label, sizeof(label), "%s  %d%%%s", network, batteryPercent, batteryCharging ? "+" : "");
   drawPageText(label, 289, y + 1, palette().muted, 1);
-}
-
-void drawUpcoming(const DashboardSnapshot& data) {
-  drawButtonBackground(homeUpcoming, false);
-  drawIcon(Icon::Bell, 40, 108, palette().ink);
-  drawPageText("Próximos avisos", 81, 111, palette().ink, 3);
-  drawPageText(">", 357, 113, palette().ink);
-  if (!data.count) {
-    drawPageText(data.status == DashboardStatus::Ready ? "No hay avisos próximos" : "Sin sincronizar",
-                 41, 162, palette().muted);
-    return;
-  }
-  for (uint8_t i = 0; i < data.count; ++i) {
-    const auto& item = data.items[i];
-    const String date = item.date.length() >= 16 ? item.date.substring(0, 5) + " " + item.date.substring(11) : item.date;
-    const String description = singleLineStatus(item.detail.isEmpty() ? item.title : item.detail);
-    drawPageText(fitText(date + "  " + description, 27), 42, 151 + i * 24, palette().ink);
-  }
-}
-
-const char *listTitle() {
-  switch (watchPage) {
-    case WatchPage::Upcoming: return "Próximos avisos";
-    case WatchPage::AlertHistory: return "Historial de avisos";
-    case WatchPage::Incidents: return "Todas las incidencias";
-    case WatchPage::Pending: return "Incidencias pendientes";
-    case WatchPage::Resolved: return "Incidencias resueltas";
-    case WatchPage::Orders: return "Pedidos enviados";
-    default: return "";
-  }
+  if (watchPage == WatchPage::Home && watchSosStatus().enabled)
+    drawPageText(uiText({"SOS de prueba activo", "SOS listening"}), 23, 69, palette().ink, 1);
 }
 
 bool isAlertPage() {
   return watchPage == WatchPage::Upcoming || watchPage == WatchPage::AlertHistory;
 }
 
+String dashboardItemTitle(const DashboardItem& item) {
+  if (watchPage == WatchPage::Orders) return localizePrefix(item.title, {"Pedido ", "Order "});
+  if (watchPage == WatchPage::Home || isAlertPage()) {
+    if (item.title == "Recordatorio") return uiText({"Recordatorio", "Reminder"});
+    if (item.title == "Alarma") return uiText({"Alarma", "Alarm"});
+    return item.title;
+  }
+  return localizePrefix(item.title, {"Parte ", "Report "});
+}
+
+String dashboardItemStatus(const String& status) {
+  constexpr UiLabel statuses[] = {
+    {"Pendiente", "Pending"}, {"Resuelta", "Resolved"}, {"Enviado", "Sent"},
+    {"Mostrado", "Shown"}, {"Cerrado", "Closed"}, {"Cancelado", "Cancelled"},
+  };
+  if (uiLanguage == UiLanguage::English) {
+    for (const auto& label : statuses)
+      if (status == label.spanish) return label.english;
+  }
+  return status;
+}
+
+String dashboardItemDetail(const DashboardItem& item) {
+  if (watchPage == WatchPage::Orders) return localizePrefix(item.detail, {"Granja ", "Farm "});
+  // A resolved incident's last line is a timestamp appended by the dashboard.
+  if (uiLanguage == UiLanguage::English && !isAlertPage() && item.status == "Resuelta") {
+    const int footer = item.detail.lastIndexOf('\n') + 1;
+    if (footer > 0 && item.detail.indexOf("Cierre: ", footer) == footer)
+      return item.detail.substring(0, footer) + localizePrefix(item.detail.substring(footer), {"Cierre: ", "Closed: "});
+  }
+  return item.detail;
+}
+
+void drawUpcoming(const DashboardSnapshot& data) {
+  drawButtonBackground(homeUpcoming, false);
+  drawIcon(Icon::Bell, 40, 108, palette().ink);
+  drawPageText(uiText(upcomingText), 81, 111, palette().ink, 3);
+  drawPageText(">", 357, 113, palette().ink);
+  if (!data.count) {
+    drawPageText(uiText(data.status == DashboardStatus::Ready ? UiLabel{"No hay avisos próximos", "No upcoming alerts"}
+                                                             : notSyncedText),
+                 41, 162, palette().muted);
+    return;
+  }
+  for (uint8_t i = 0; i < data.count; ++i) {
+    const auto& item = data.items[i];
+    const String date = item.date.length() >= 16 ? item.date.substring(0, 5) + " " + item.date.substring(11) : item.date;
+    const String description = singleLineStatus(item.detail.isEmpty() ? dashboardItemTitle(item) : item.detail);
+    drawPageText(fitText(date + "  " + description, 27), 42, 151 + i * 24, palette().ink);
+  }
+}
+
+const char *listTitle() {
+  switch (watchPage) {
+    case WatchPage::Upcoming: return uiText(upcomingText);
+    case WatchPage::AlertHistory: return uiText({"Historial de avisos", "Alert history"});
+    case WatchPage::Incidents: return uiText({"Todas las incidencias", "All incidents"});
+    case WatchPage::Pending: return uiText({"Incidencias pendientes", "Pending incidents"});
+    case WatchPage::Resolved: return uiText({"Incidencias resueltas", "Resolved incidents"});
+    case WatchPage::Orders: return uiText(ordersText);
+    default: return "";
+  }
+}
+
 const char *syncSection() {
+  // These are spoken commands interpreted by the challenge's Brain and backend.
   switch (watchPage) {
     case WatchPage::Upcoming: return "avisos próximos";
     case WatchPage::AlertHistory: return "historial de avisos";
@@ -1300,8 +1457,8 @@ void showSyncHelp(const DashboardSnapshot& data) {
 
 void drawPanelHelp() {
   gfx->fillRoundRect(20, 95, 370, 318, 22, palette().surface);
-  drawPageText("Consulta por voz", 39, 125, palette().ink, 3);
-  drawPageText("Pulsa BOOT para hablar", 39, 180, palette().muted);
+  drawPageText(uiText({"Consulta por voz", "Voice commands"}), 39, 125, palette().ink, 3);
+  drawPageText(uiText({"Pulsa BOOT para hablar", "Press BOOT. Say in Spanish:"}), 39, 180, palette().muted);
   drawPageText("1  Quiero anotar", 39, 224, palette().ink);
   drawPageText("   un recordatorio", 39, 251, palette().ink);
   String lines[3];
@@ -1315,26 +1472,28 @@ String preparedDetail;
 String detailLines[maxDetailLines];
 
 const char *partLabel(int part) {
-  if (watchPage == WatchPage::Orders) return part == 0 ? "Entrega" : "Líneas de pedido";
-  if (isAlertPage()) return part == 0 ? "Horario" : "Descripción";
-  return part == 0 ? "Resumen" : "Descripción";
+  if (watchPage == WatchPage::Orders)
+    return part == 0 ? uiText({"Entrega", "Delivery"}) : uiText({"Líneas de pedido", "Order items"});
+  if (part != 0) return uiText({"Descripción", "Description"});
+  return isAlertPage() ? uiText({"Horario", "Schedule"}) : uiText({"Resumen", "Summary"});
 }
 
 void prepareDetail(const DashboardItem& item, int part) {
+  const String detail = dashboardItemDetail(item);
   String body;
   if (part <= 0) {
-    body = item.title;
+    body = dashboardItemTitle(item);
     body += '\n';
-    body += item.date;
+    body += watchPage == WatchPage::Orders ? localizePrefix(item.date, {"Entrega ", "Delivery "}) : item.date;
     body += '\n';
-    body += item.status;
+    body += dashboardItemStatus(item.status);
     if (part < 0 || watchPage == WatchPage::Orders) {
       body += "\n\n";
-      if (part < 0) body += item.detail;
-      else body += item.detail.substring(0, item.detail.indexOf('\n'));
+      if (part < 0) body += detail;
+      else body += detail.substring(0, detail.indexOf('\n'));
     }
   } else {
-    body = watchPage == WatchPage::Orders ? item.detail.substring(item.detail.indexOf('\n') + 1) : item.detail;
+    body = watchPage == WatchPage::Orders ? detail.substring(detail.indexOf('\n') + 1) : detail;
   }
   body = sanitizeDisplayText(body, true);
   if (body == preparedDetail) return;
@@ -1363,14 +1522,16 @@ void drawCarouselCard(const DashboardSnapshot& data, int part, int offset) {
   gfx->drawRoundRect(20, slideTop, 370, slideHeight, 22, palette().outline);
   if (data.count) {
     const auto& item = data.items[0];
-    drawPageText(part >= 0 ? partLabel(part) : "Vista del registro", 40, 115, palette().ink, 3);
+    drawPageText(part >= 0 ? partLabel(part) : uiText({"Vista del registro", "Record overview"}),
+                 40, 115, palette().ink, 3);
     drawDetailText(item, part, offset, false);
   } else {
-    const char *message = data.status == DashboardStatus::MissingPage ? "Por descargar" :
-                          data.status == DashboardStatus::Unsynced ? "Sin sincronizar" : "No hay registros";
+    const char *message = data.status == DashboardStatus::MissingPage ? uiText({"Por descargar", "Not downloaded"}) :
+                          data.status == DashboardStatus::Unsynced ? uiText(notSyncedText) :
+                          uiText({"No hay registros", "No records"});
     drawPageText(message, 40, 175, palette().ink, 3);
     if (data.status != DashboardStatus::Ready)
-      drawPageText("Actualiza para cargar", 40, 220, palette().muted);
+      drawPageText(uiText({"Actualiza para cargar", "Refresh to load records"}), 40, 220, palette().muted);
   }
 }
 
@@ -1548,6 +1709,7 @@ const PageButton *menuButtons(unsigned& count) {
     case WatchPage::Statistics: return statButtons;
     case WatchPage::Menu: return moreButtons;
     case WatchPage::IncidentMenu: return incidentButtons;
+    case WatchPage::Settings: return settingsButtons;
     case WatchPage::Reminders:
       count = 2;
       return reminderButtons;
@@ -1559,36 +1721,102 @@ const PageButton *menuButtons(unsigned& count) {
 
 const char *pageTitle() {
   switch (watchPage) {
-    case WatchPage::Statistics: return "Estadística";
-    case WatchPage::Menu: return "Más";
-    case WatchPage::Reminders: return "Recordatorios";
-    case WatchPage::IncidentMenu: return "Incidencias";
-    case WatchPage::Settings: return "Ajustes";
+    case WatchPage::Statistics: return uiText(statisticsText);
+    case WatchPage::Menu: return uiText(moreText);
+    case WatchPage::Reminders: return uiText(remindersText);
+    case WatchPage::IncidentMenu: return uiText(incidentsText);
+    case WatchPage::Settings: return uiText(settingsText);
+    case WatchPage::Theme: return uiText(themeText);
+    case WatchPage::Language: return uiText(languageText);
+    case WatchPage::Sos: return uiText(sosText);
     default:
       if (cardPart >= 0) {
-        if (watchPage == WatchPage::Orders) return "Pedido";
-        return isAlertPage() ? "Aviso" : "Incidencia";
+        if (watchPage == WatchPage::Orders) return uiText({"Pedido", "Order"});
+        return isAlertPage() ? uiText({"Aviso", "Alert"}) : uiText({"Incidencia", "Incident"});
       }
       return listTitle();
   }
 }
 
 PageButton paletteButton(unsigned index) {
-  return {20, 93 + static_cast<int>(index) * 134, 370, 122, palettes[index].name, WatchPage::Settings};
+  return {20, 93 + static_cast<int>(index) * 133, 370, 115, palettes[index].name, WatchPage::Theme};
 }
 
-void drawSettings() {
+void drawThemeSettings() {
   for (unsigned i = 0; i < paletteCount; ++i) {
     const auto button = paletteButton(i);
     drawButtonBackground(button, false);
-    gfx->fillRoundRect(39, button.y + 24, 44, 44, 12, palettes[i].action);
-    gfx->fillRoundRect(45, button.y + 30, 32, 32, 8, palettes[i].onAction);
-    drawPageText(button.label, 100, button.y + 35, palette().ink, 3);
+    gfx->fillRoundRect(39, button.y + 35, 44, 44, 12, palettes[i].action);
+    gfx->fillRoundRect(45, button.y + 41, 32, 32, 8, palettes[i].onAction);
+    drawPageText(uiText(button.label), 100, button.y + (i == paletteIndex ? 29 : 45), palette().ink, 3);
     if (i == paletteIndex) {
-      drawIcon(Icon::Check, 103, button.y + 74, palette().ink);
-      drawPageText("En uso", 138, button.y + 79, palette().ink);
+      drawIcon(Icon::Check, 103, button.y + 59, palette().ink);
+      drawPageText(uiText({"En uso", "Active"}), 138, button.y + 63, palette().ink);
     }
   }
+}
+
+void drawLanguageSettings() {
+  for (unsigned i = 0; i < sizeof(languageButtons) / sizeof(languageButtons[0]); ++i) {
+    const auto& button = languageButtons[i];
+    const bool selected = i == static_cast<unsigned>(uiLanguage);
+    drawDashboardButton(button, selected);
+    if (selected) drawIcon(Icon::Check, button.x + button.width - 48, button.y + (button.height - 24) / 2,
+                           palette().onAction);
+  }
+  if (languageSaveError)
+    drawPageText(uiText({"No se guardó el idioma", "Could not save language"}), 36, 427, palette().ink);
+}
+
+void drawSosSettings() {
+  const auto& state = watchSosStatus();
+  gfx->fillRoundRect(20, 96, 370, 236, 22, palette().surface);
+  gfx->drawRoundRect(20, 96, 370, 236, 22, palette().outline);
+  drawPageText(uiText({"Simulación local", "Local simulation"}), 40, 119, palette().ink, 3);
+  drawPageText(watchSosPhrase(uiLanguage == UiLanguage::English), 40, 168, palette().ink, 3);
+  drawPageText(uiText({"3 veces, dejando una pausa", "3 times with a short pause"}), 40, 211, palette().muted);
+  const char *feedback = nullptr;
+  switch (state.feedback) {
+    case SosFeedback::RepeatPhrase: feedback = uiText({"Repite la misma frase", "Repeat the same phrase"}); break;
+    case SosFeedback::TimeExpired: feedback = uiText({"Tiempo agotado", "Time is up"}); break;
+    case SosFeedback::MicrophoneError: feedback = uiText({"Micrófono no disponible", "Microphone unavailable"}); break;
+    case SosFeedback::StorageError: feedback = uiText({"Error al guardar la frase", "Could not save phrase"}); break;
+    default: break;
+  }
+  char progress[28];
+  if (state.learning) {
+    snprintf(progress, sizeof(progress), "%s %u / 3", uiText({"Escuchando...", "Listening..."}),
+             static_cast<unsigned>(state.samples));
+    drawPageText(progress, 40, 255, palette().ink);
+  } else {
+    drawPageText(state.enabled ? uiText({"Escucha activa", "Listening enabled"}) :
+                 state.trained ? uiText({"Escucha en pausa", "Listening paused"}) :
+                 uiText({"Aprende la frase", "Teach the phrase"}),
+                 40, 255, palette().ink);
+  }
+  if (feedback) drawPageText(feedback, 40, 287, palette().muted);
+  if (state.learning || !state.trained) {
+    auto button = sosToggle;
+    button.label = state.learning ? UiLabel{"Cancelar", "Cancel"} : UiLabel{"Aprender y activar", "Learn and enable"};
+    drawDashboardButton(button, true);
+  } else {
+    drawDashboardButton(sosLearn);
+    auto button = sosToggle;
+    if (state.enabled) button.label = {"Pausar escucha", "Pause listening"};
+    drawDashboardButton(button, true);
+  }
+}
+
+void drawSosDemo() {
+  gfx->fillScreen(palette().paper);
+  gfx->fillRoundRect(20, 20, 370, 81, 22, palette().action);
+  drawPageText(uiText({"SOS SIMULADO", "SIMULATED SOS"}), 48, 48, palette().onAction, 4);
+  gfx->fillRoundRect(20, 117, 370, 265, 22, palette().surface);
+  gfx->drawRoundRect(20, 117, 370, 265, 22, palette().outline);
+  drawIcon(Icon::Bell, 193, 145, palette().ink);
+  drawPageText(uiText({"Llamada de prueba", "Test call"}), 42, 213, palette().ink, 3);
+  drawPageText(uiText({"3 repeticiones detectadas", "3 repetitions detected"}), 42, 270, palette().muted);
+  drawDashboardButton(sosClose, true);
 }
 
 void paintDashboard() {
@@ -1600,7 +1828,7 @@ void paintDashboard() {
   }
   const auto data = watchDashboard();
   if (watchPage == WatchPage::Home) {
-    drawPageText("Hoy en granja", 22, 30, palette().ink, 3);
+    drawPageText(uiText({"Hoy en granja", "On the farm"}), 22, 30, palette().ink, 3);
     drawPageText(currentSpainTimeText(), 292, 31, palette().ink, 3);
     drawDashboardStatus();
     drawUpcoming(data);
@@ -1621,8 +1849,12 @@ void paintDashboard() {
   }
   if (isCarousel(watchPage)) {
     drawCarousel(data);
-  } else if (watchPage == WatchPage::Settings) {
-    drawSettings();
+  } else if (watchPage == WatchPage::Theme) {
+    drawThemeSettings();
+  } else if (watchPage == WatchPage::Language) {
+    drawLanguageSettings();
+  } else if (watchPage == WatchPage::Sos) {
+    drawSosSettings();
   } else {
     unsigned buttonCount;
     const auto *buttons = menuButtons(buttonCount);
@@ -1671,14 +1903,31 @@ void presentWatchPage() {
 void choosePalette(unsigned index) {
   if (index >= paletteCount || index == paletteIndex) return;
   paletteIndex = index;
-  if (preferences.begin("nanoteam-ui", false)) {
-    preferences.putUChar("tema", paletteIndex);
+  if (preferences.begin(uiPreferences, false)) {
+    preferences.putUChar(themePreference, paletteIndex);
     preferences.end();
   }
   renderDashboard();
 }
 
+void chooseLanguage(UiLanguage language) {
+  languageSaveError = false;
+  if (language != uiLanguage) {
+    languageSaveError = true;
+    if (preferences.begin(uiPreferences, false)) {
+      languageSaveError = preferences.putUChar(languagePreference, static_cast<uint8_t>(language)) != sizeof(uint8_t);
+      preferences.end();
+    }
+    if (!languageSaveError) uiLanguage = language;
+  }
+  renderDashboard();
+}
+
 void selectDashboardTarget(int x, int y) {
+  if (watchSosDemoVisible()) {
+    if (sosClose.contains(x, y)) closeWatchSosDemo();
+    return;
+  }
   if (!panelHelp.isEmpty()) {
     if (closeHelp.contains(x, y) || pageBack.contains(x, y)) {
       panelHelp = "";
@@ -1726,9 +1975,20 @@ void selectDashboardTarget(int x, int y) {
         return;
       }
     }
-  } else if (watchPage == WatchPage::Settings) {
+  } else if (watchPage == WatchPage::Theme) {
     for (unsigned i = 0; i < paletteCount; ++i)
       if (paletteButton(i).contains(x, y)) choosePalette(i);
+  } else if (watchPage == WatchPage::Language) {
+    for (unsigned i = 0; i < sizeof(languageButtons) / sizeof(languageButtons[0]); ++i)
+      if (languageButtons[i].contains(x, y)) chooseLanguage(static_cast<UiLanguage>(i));
+  } else if (watchPage == WatchPage::Sos) {
+    const auto& state = watchSosStatus();
+    if (sosToggle.contains(x, y)) {
+      if (!state.trained || state.learning) trainWatchSos(uiLanguage == UiLanguage::English);
+      else toggleWatchSos();
+    } else if (sosLearn.contains(x, y) && state.trained && !state.learning) {
+      trainWatchSos(uiLanguage == UiLanguage::English);
+    }
   } else {
     unsigned count;
     const auto *buttons = menuButtons(count);
@@ -1794,7 +2054,9 @@ void handleWatchNavigation() {
     const int dx = point.x - first.x;
     const int dy = point.y - first.y;
     if (axis == Axis::Undecided && max(abs(dx), abs(dy)) >= 9) {
-      if (abs(dy) >= abs(dx) && !canStopRecording && panelHelp.isEmpty() && (watchPage == WatchPage::Chat || isCarousel(watchPage))) {
+      if (watchSosDemoVisible()) {
+        axis = Axis::Ignored;
+      } else if (abs(dy) >= abs(dx) && !canStopRecording && panelHelp.isEmpty() && (watchPage == WatchPage::Chat || isCarousel(watchPage))) {
         axis = Axis::Vertical;
       } else if (abs(dx) > abs(dy) && panelHelp.isEmpty() && isCarousel(watchPage)) {
         axis = Axis::Horizontal;
@@ -1842,6 +2104,12 @@ void renderChatScreen() {
     drawReminderOverlay();
     return;
   }
+  if (watchSosDemoVisible()) {
+    slide.direction = 0;
+    slide.settling = false;
+    drawSosDemo();
+    return;
+  }
   if (appState != STATE_IDLE && watchPage != WatchPage::Chat) {
     slide.direction = 0;
     slide.settling = false;
@@ -1855,11 +2123,11 @@ void renderChatScreen() {
   gfx->fillScreen(uiColorBackground());
   redrawChatViewport();
   if (!chatHistoryCount) {
-    drawPageText("Empieza a hablar", 56, 203, palette().ink, 3);
-    drawPageText("Toca Hablar o pulsa BOOT", 56, 244, palette().muted);
+    drawPageText(uiText({"Empieza a hablar", "Start speaking"}), 56, 203, palette().ink, 3);
+    drawPageText(uiText({"Toca Hablar o pulsa BOOT", "Tap Speak or press BOOT"}), 56, 244, palette().muted);
   }
   drawDashboardButton(chatBack);
-  drawPageText("Chat de voz", 148, 26, palette().ink);
+  drawPageText(uiText(chatText), 148, 26, palette().ink);
   drawDashboardStatus();
   drawStatusBar();
 }
@@ -1979,7 +2247,7 @@ void drawWiFiHeader(const char *title) {
 }  // namespace
 
 void renderWiFiSelectionScreen() {
-  drawWiFiHeader("Selecciona WiFi");
+  drawWiFiHeader(uiText({"Selecciona WiFi", "Choose Wi-Fi"}));
 
   for (int i = 0; i < wifiNetworkCount; i++) {
     const int y = WIFI_LIST_TOP + (i * WIFI_LIST_ROW_HEIGHT);
@@ -2002,9 +2270,10 @@ void renderWiFiSelectionScreen() {
   gfx->drawRoundRect(10, barY + 8, buttonWidth, 36, 8, palette().outline);
   gfx->fillRoundRect(20 + buttonWidth, barY + 8, buttonWidth, 36, 8, uiColorPanel());
   gfx->drawRoundRect(20 + buttonWidth, barY + 8, buttonWidth, 36, 8, palette().outline);
-  drawPageText("Reescanear", 26, barY + 22, palette().ink);
-  drawPageText(configuredWifiSsid.isEmpty() ? "Sin guardada" : "Usar guardada", 30 + buttonWidth, barY + 22, palette().ink);
-  drawPageText(fitText(wifiStatusMessage, 28), 14, barY - 18, palette().muted);
+  drawPageText(uiText({"Reescanear", "Scan again"}), 26, barY + 22, palette().ink);
+  drawPageText(configuredWifiSsid.isEmpty() ? uiText({"Sin guardada", "None saved"}) : uiText({"Usar guardada", "Use saved"}),
+               30 + buttonWidth, barY + 22, palette().ink);
+  drawPageText(fitText(localizeSystemMessage(wifiStatusMessage), 28), 14, barY - 18, palette().muted);
 }
 
 String wifiKeyboardRowText(int rowIndex) {
@@ -2026,7 +2295,7 @@ String wifiKeyboardRowText(int rowIndex) {
 }
 
 void renderWiFiPasswordScreen() {
-  drawWiFiHeader("Clave WiFi");
+  drawWiFiHeader(uiText({"Clave WiFi", "Wi-Fi password"}));
   const bool selected = wifiSelectedNetworkIndex >= 0 && wifiSelectedNetworkIndex < wifiNetworkCount;
   drawPageText("SSID:", 14, 96, palette().ink);
   drawPageText(fitText(selected ? wifiNetworkSsids[wifiSelectedNetworkIndex] : configuredWifiSsid, 24), 87, 96, palette().ink);
@@ -2034,7 +2303,7 @@ void renderWiFiPasswordScreen() {
   gfx->fillRoundRect(12, 112, gfx->width() - 24, 44, 8, uiColorPanel());
   gfx->drawRoundRect(12, 112, gfx->width() - 24, 44, 8, palette().outline);
   drawPageText(maskedPassword(wifiPasswordInput), 20, 129, palette().ink);
-  drawPageText(fitText(wifiStatusMessage, 28), 14, 165, palette().muted);
+  drawPageText(fitText(localizeSystemMessage(wifiStatusMessage), 28), 14, 165, palette().muted);
 
   const int keyboardWidth = gfx->width() - 24;
   for (int row = 0; row < 4; row++) {
@@ -2056,18 +2325,19 @@ void renderWiFiPasswordScreen() {
 
   const int actionY = WIFI_KEYBOARD_TOP + (4 * (WIFI_KEY_HEIGHT + WIFI_KEY_GAP)) + 4;
   const int actionCount = 6;
-  const char *labels[actionCount] = {"Redes", "Shift", wifiKeyboardSymbols ? "ABC" : "Sym", "Esp", "<-", "OK"};
+  const char *labels[actionCount] = {
+    uiText({"Redes", "List"}), uiText({"Mayús", "Shift"}), wifiKeyboardSymbols ? "ABC" : uiText({"Sím", "Sym"}),
+    uiText({"Esp", "Space"}), "<-", "OK",
+  };
   const uint16_t colors[actionCount] = {palette().ink, palette().ink, palette().ink, palette().ink, RGB565_RED, palette().ink};
   const int actionWidth = (gfx->width() - 24 - ((actionCount - 1) * WIFI_KEY_GAP)) / actionCount;
   for (int i = 0; i < actionCount; i++) {
     const int x = 12 + (i * (actionWidth + WIFI_KEY_GAP));
     gfx->fillRoundRect(x, actionY, actionWidth, 42, 6, uiColorPanel());
     gfx->drawRoundRect(x, actionY, actionWidth, 42, 6, colors[i]);
-    useDefaultTextStyle();
-    gfx->setTextSize(2);
-    gfx->setTextColor(colors[i], uiColorPanel());
-    gfx->setCursor(x + 8, actionY + 26);
-    gfx->print(labels[i]);
+    const int chars = utf8VisibleLength(labels[i]);
+    const int size = chars * 12 <= actionWidth - 4 ? 2 : 1;
+    drawPageText(labels[i], x + (actionWidth - chars * 6 * size) / 2, actionY + (42 - 8 * size) / 2, colors[i], size);
   }
 }
 
